@@ -17,6 +17,7 @@ test = [
     "pluggy==1.7.0",
     "pygments==2.21.0",
     "pytest-qt>=4.5,<5",
+    "pyinstaller==6.19.0",
 ]
 
 [tool.pytest.ini_options]
