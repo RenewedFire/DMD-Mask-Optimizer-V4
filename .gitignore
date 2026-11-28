@@ -8,6 +8,7 @@ twst_405.txt
 artifacts/
 build/
 dist/
+test output/
 *.egg-info/
 __pycache__/
 .pytest_cache/
