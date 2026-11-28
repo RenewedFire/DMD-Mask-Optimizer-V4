@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import sys
+import json
 from pathlib import Path
 from typing import Callable
+from types import SimpleNamespace
 
 from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QCloseEvent, QDesktopServices
@@ -24,21 +26,23 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _locked_profile():
-    from scripts.solve_mask_assignment import _profile
-    return _profile()
+    solution = PROJECT_ROOT / "artifacts" / "task10-static-solve-02" / "solution.json"
+    return SimpleNamespace(profile_sha256=json.loads(solution.read_text(encoding="utf-8"))["profile_sha256"], mask_cap=64)
 
 
 def static_pipeline_request(output_dir: Path) -> StaticPipelineRequest:
     """Use the fixed build corpus; UI-selected optional dumps never replace it."""
     root = PROJECT_ROOT
+    solution = root / "artifacts" / "task10-static-solve-02" / "solution.json"
     return StaticPipelineRequest(
         root / "twst_405.txt",
         root / "artifacts" / "task6-static-final" / "test_twister_dump_import_and_r0" / "twister-corpus",
         root / "artifacts" / "task9-static-analysis-02" / "families.json",
         root / "artifacts" / "task9-static-analysis-02" / "options.json",
-        root / "artifacts" / "task10-static-solve-02" / "solution.json",
+        solution,
         Path(output_dir),
         _locked_profile(),
+        corpus_revision=json.loads(solution.read_text(encoding="utf-8"))["revision_digest"],
     )
 
 

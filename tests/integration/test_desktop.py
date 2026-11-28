@@ -174,7 +174,7 @@ def test_static_desktop_request_uses_only_locked_corpus_artifacts(tmp_path, monk
                      "artifacts/task10-static-solve-02/solution.json"):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"fixture")
+        path.write_text(json.dumps({"revision_digest": "revision"}) if path.name == "solution.json" else "fixture", encoding="utf-8")
     monkeypatch.setattr("dmd_optimizer.ui.main.PROJECT_ROOT", root)
     monkeypatch.setattr("dmd_optimizer.ui.main._locked_profile", lambda: object())
 

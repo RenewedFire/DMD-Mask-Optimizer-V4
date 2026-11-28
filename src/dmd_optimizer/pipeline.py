@@ -41,6 +41,7 @@ class StaticPipelineRequest:
     output_dir: Path
     profile: Any
     native_evidence: Path | None = None
+    corpus_revision: str | None = None
 
 
 @dataclass(frozen=True)
@@ -85,7 +86,7 @@ def _load_chain(request: StaticPipelineRequest, stop: StopToken, deadline: float
     _require_running(stop, deadline)
     dump_sha256 = _sha256(request.canonical_dump, "dump")
     try:
-        revision = read_revision(request.corpus_path)
+        revision = read_revision(request.corpus_path, request.corpus_revision)
         sources = read_capture_metadata(request.corpus_path, revision.digest)
     except (CorpusError, OSError) as error:
         raise PipelineIdentityError(f"corpus is invalid: {error}") from error
