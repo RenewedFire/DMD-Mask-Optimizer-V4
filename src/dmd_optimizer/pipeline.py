@@ -220,10 +220,15 @@ def make_static_stages(request: StaticPipelineRequest) -> JobStages:
 
     def outcome(deadline: float) -> StageOutcome:
         current = get(deadline)
+        manifest = {"pipeline_manifest": str(current.manifest_path),
+                    "report_path": str(current.report_path) if current.report_path else "",
+                    "companion_folder": str(current.companion_folder) if current.companion_folder else ""}
+        if current.project_path is not None:
+            manifest["project_path"] = str(current.project_path)
         return StageOutcome(verified_revision=current.verified_revision,
                             pending_frames=tuple(str(index) for index in range(current.pending_frames)),
                             export_status=current.export_status,
-                            diagnostics={"pipeline_manifest": str(current.manifest_path),
+                            diagnostics={"pipeline_manifest": str(current.manifest_path), "manifest": manifest,
                                          "pipeline_report": str(current.report_path) if current.report_path else "",
                                          "pipeline_folder": str(current.companion_folder) if current.companion_folder else ""})
 
