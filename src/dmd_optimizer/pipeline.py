@@ -16,6 +16,9 @@ from dmd_optimizer.families.manifest import ManifestError as FamilyManifestError
 from dmd_optimizer.masks.manifest import ManifestError as OptionManifestError, read_option_pool
 from dmd_optimizer.solve.model import SolveError
 from dmd_optimizer.solve.manifest import read_solve_result
+from dmd_optimizer.export.compile import compile_selection
+from dmd_optimizer.export.preflight import preflight
+from dmd_optimizer.export.publish import publish_diagnostic
 
 
 class StopToken(Protocol):
@@ -35,6 +38,7 @@ class StaticPipelineRequest:
     solution_manifest: Path
     output_dir: Path
     profile: Any
+    native_evidence: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -111,32 +115,42 @@ def _load_chain(request: StaticPipelineRequest, stop: StopToken, deadline: float
     return dump_sha256, revision, families, options, solution
 
 
-def _write_manifest(request: StaticPipelineRequest, *, dump_sha256: str, revision, families, options, solution) -> Path:
-    run_id = f"static-{uuid.uuid4().hex[:12]}"
-    folder = Path(request.output_dir) / run_id
-    if folder.exists():
-        raise PipelineIdentityError(f"pipeline output already exists: {folder}")
-    staging = Path(request.output_dir) / f".{run_id}.{uuid.uuid4().hex}.staging"
+def _manifest_payload(request: StaticPipelineRequest, *, dump_sha256: str, revision, families, options, solution) -> bytes:
+    payload = {
+        "schema_version": 1,
+        "kind": "static-pipeline-manifest",
+        "canonical_dump": {"path": str(Path(request.canonical_dump).resolve()), "sha256": dump_sha256},
+        "corpus": {"path": str(Path(request.corpus_path).resolve()), "revision": revision.digest,
+                   "occurrences": revision.occurrence_count, "unique_frames": revision.unique_frame_count},
+        "families": {"path": str(Path(request.family_manifest).resolve()), "digest": families.digest},
+        "options": {"path": str(Path(request.option_manifest).resolve()), "digest": options.digest},
+        "solution": {"path": str(Path(request.solution_manifest).resolve()), "digest": solution.digest,
+                     "choices": len(solution.assignment), "status": solution.status},
+        "profile_sha256": families.profile_sha256,
+    }
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _native_project(evidence_path: Path | None, dump_sha256: str) -> tuple[Path | None, str]:
+    if evidence_path is None:
+        return None, "no native evidence supplied"
     try:
-        staging.mkdir(parents=True, exist_ok=False)
-        payload = {
-            "schema_version": 1,
-            "kind": "static-pipeline-manifest",
-            "canonical_dump": {"path": str(Path(request.canonical_dump).resolve()), "sha256": dump_sha256},
-            "corpus": {"path": str(Path(request.corpus_path).resolve()), "revision": revision.digest,
-                       "occurrences": revision.occurrence_count, "unique_frames": revision.unique_frame_count},
-            "families": {"path": str(Path(request.family_manifest).resolve()), "digest": families.digest},
-            "options": {"path": str(Path(request.option_manifest).resolve()), "digest": options.digest},
-            "solution": {"path": str(Path(request.solution_manifest).resolve()), "digest": solution.digest,
-                         "choices": len(solution.assignment), "status": solution.status},
-            "profile_sha256": families.profile_sha256,
-        }
-        manifest = staging / "pipeline-manifest.json"
-        manifest.write_text(json.dumps(payload, sort_keys=True, separators=(",", ":")), encoding="utf-8")
-        os.replace(staging, folder)
-        return folder / manifest.name
-    except OSError as error:
-        raise PipelineIdentityError(f"could not persist pipeline manifest: {error}") from error
+        evidence = json.loads(Path(evidence_path).read_text(encoding="utf-8"))
+        if evidence.get("canonical_dump_sha256") != dump_sha256:
+            return None, "native evidence dump identity mismatch"
+        project = Path(evidence["project_path"])
+        files = evidence["files"]
+        if not project.is_file() or not isinstance(files, list) or not files:
+            return None, "native evidence project output is missing"
+        for item in files:
+            path = Path(item["path"])
+            if not path.is_file() or _sha256(path, "native evidence") != item["sha256"]:
+                return None, "native evidence output hash mismatch"
+        if project not in {Path(item["path"]) for item in files}:
+            return None, "native evidence does not inventory its project"
+        return project, "native evidence and outputs rehashed"
+    except (OSError, KeyError, TypeError, json.JSONDecodeError, PipelineIdentityError):
+        return None, "native evidence is invalid"
 
 
 def run_static_pipeline(request: StaticPipelineRequest, *, deadline: float, stop: StopToken,
@@ -149,11 +163,25 @@ def run_static_pipeline(request: StaticPipelineRequest, *, deadline: float, stop
     dump_sha256, revision, families, options, solution = _load_chain(request, stop, deadline)
     if progress:
         progress(PipelineProgress("analyze", revision.digest))
-    manifest_path = _write_manifest(request, dump_sha256=dump_sha256, revision=revision,
-                                    families=families, options=options, solution=solution)
+    decision = preflight(solution, options, families, revision_digest=revision.digest)
+    selection = compile_selection(solution, options, families, decision, request.corpus_path)
+    project_path, native_reason = _native_project(request.native_evidence, dump_sha256)
+    reasons = decision.reasons or ("static diagnostic publication; native project linkage not established",)
+    record = publish_diagnostic(selection, request.output_dir, reasons=reasons,
+                                run_id=f"static-{uuid.uuid4().hex[:12]}",
+                                extra_files={"pipeline-manifest.json": _manifest_payload(
+                                    request, dump_sha256=dump_sha256, revision=revision, families=families,
+                                    options=options, solution=solution)})
+    manifest_path = record.folder / "pipeline-manifest.json"
     return PipelineResult(
         corpus_revision=revision.digest,
         manifest_path=manifest_path,
+        export_status="verified-static-project" if project_path is not None else record.status,
+        project_path=project_path,
+        report_path=record.folder / "report.html",
+        companion_folder=record.folder,
+        verified_revision=revision.digest,
         diagnostics={"canonical_dump_sha256": dump_sha256, "family_digest": families.digest,
-                     "option_digest": options.digest, "solution_digest": solution.digest},
+                     "option_digest": options.digest, "solution_digest": solution.digest,
+                     "native_project_reason": native_reason},
     )
