@@ -92,3 +92,25 @@ def test_controller_reserves_measured_finalization_time_before_more_analysis(tmp
     assert calls == ["baseline"]
     assert result.stop_reason == "verification-reserve"
     assert result.export_revision == "baseline"
+
+
+def test_static_stages_run_one_pipeline_and_retain_manifest_diagnostics(tmp_path, monkeypatch):
+    from dmd_optimizer.controller.run import run_job
+    from dmd_optimizer.pipeline import PipelineResult, make_static_stages
+
+    request = object()
+    calls = []
+    result = PipelineResult("revision", tmp_path / "pipeline-manifest.json", "diagnostic-only",
+                            report_path=tmp_path / "report.html", companion_folder=tmp_path,
+                            verified_revision="revision", pending_frames=2)
+
+    monkeypatch.setattr("dmd_optimizer.pipeline.pipeline_identity", lambda _: __import__(
+        "dmd_optimizer.controller.model", fromlist=["InputIdentity"]).InputIdentity("a" * 64, "b" * 64, "revision", ()))
+    monkeypatch.setattr("dmd_optimizer.pipeline.run_static_pipeline", lambda *args, **kwargs: calls.append(args) or result)
+
+    outcome = run_job(request=__import__("dmd_optimizer.controller.model", fromlist=["RunRequest"]).RunRequest(
+        tmp_path / "twst_405.zip", (), tmp_path / "runs"), clock=Clock(), stop=Stop(), stages=make_static_stages(request))
+
+    assert len(calls) == 1
+    assert outcome.last_verified_revision == "revision"
+    assert outcome.diagnostics["pipeline_manifest"] == str(result.manifest_path)

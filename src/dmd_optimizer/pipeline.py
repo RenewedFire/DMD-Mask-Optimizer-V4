@@ -19,6 +19,8 @@ from dmd_optimizer.solve.manifest import read_solve_result
 from dmd_optimizer.export.compile import compile_selection
 from dmd_optimizer.export.preflight import preflight
 from dmd_optimizer.export.publish import publish_diagnostic
+from dmd_optimizer.controller.model import InputIdentity
+from dmd_optimizer.controller.run import JobStages, StageOutcome
 
 
 class StopToken(Protocol):
@@ -58,6 +60,11 @@ class PipelineResult:
     verified_revision: str | None = None
     pending_frames: int = 0
     diagnostics: dict[str, Any] = field(default_factory=dict)
+
+
+class _NeverStop:
+    def stopped(self) -> bool:
+        return False
 
 
 def _sha256(path: Path, artifact: str) -> str:
@@ -185,3 +192,40 @@ def run_static_pipeline(request: StaticPipelineRequest, *, deadline: float, stop
                      "option_digest": options.digest, "solution_digest": solution.digest,
                      "native_project_reason": native_reason},
     )
+
+
+def pipeline_identity(request: StaticPipelineRequest) -> InputIdentity:
+    """Validate the immutable chain before a controller accepts a prior run."""
+    _, revision, families, options, _ = _load_chain(request, _NeverStop(), float("inf"))
+    metadata = read_capture_metadata(request.corpus_path, revision.digest)
+    return InputIdentity(metadata[0].source.rom_sha256, families.profile_sha256, revision.digest,
+                         (("families", families.algorithm_version), ("options", options.algorithm_version),
+                          ("solver", "mask-cover-v1")))
+
+
+def make_static_stages(request: StaticPipelineRequest) -> JobStages:
+    """Adapt one static pipeline run to the controller's checkpoint lifecycle."""
+    result: PipelineResult | None = None
+    stop: StopToken = _NeverStop()
+
+    def bind_stop(token: StopToken) -> None:
+        nonlocal stop
+        stop = token
+
+    def get(deadline: float) -> PipelineResult:
+        nonlocal result
+        if result is None:
+            result = run_static_pipeline(request, deadline=deadline, stop=stop)
+        return result
+
+    def outcome(deadline: float) -> StageOutcome:
+        current = get(deadline)
+        return StageOutcome(verified_revision=current.verified_revision,
+                            pending_frames=tuple(str(index) for index in range(current.pending_frames)),
+                            export_status=current.export_status,
+                            diagnostics={"pipeline_manifest": str(current.manifest_path),
+                                         "pipeline_report": str(current.report_path) if current.report_path else "",
+                                         "pipeline_folder": str(current.companion_folder) if current.companion_folder else ""})
+
+    return JobStages(baseline=outcome, analyze=outcome, solve=outcome, verify=outcome, publish=outcome,
+                     identity=pipeline_identity(request), stop_binder=bind_stop)
