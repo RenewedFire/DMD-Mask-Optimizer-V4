@@ -2,7 +2,7 @@
 
 import hashlib
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Protocol
 
@@ -24,6 +24,7 @@ class StageOutcome:
     candidate_revision: str | None = None
     pending_frames: tuple[str, ...] = ()
     export_status: str | None = None
+    diagnostics: dict[str, object] = field(default_factory=dict)
 
 
 Stage = Callable[[float], StageOutcome | None]
@@ -38,6 +39,7 @@ class JobStages:
     publish: Stage | None = None
     identity: InputIdentity | None = None
     finalization_reserve_seconds: float = 0.0
+    stop_binder: Callable[[StopToken], None] | None = None
 
 
 def _identity(request: RunRequest, stages: JobStages) -> InputIdentity:
@@ -51,6 +53,8 @@ def run_job(request: RunRequest, clock: Clock, stop: StopToken, *, stages: JobSt
             progress: Callable[[str], None] | None = None) -> RunResult:
     """Run supplied stages within one monotonic budget and checkpoint the last verified scope."""
     stages = stages or JobStages()
+    if stages.stop_binder is not None:
+        stages.stop_binder(stop)
     if request.budget_seconds < 0:
         raise ValueError("budget_seconds must be non-negative")
     start = clock.monotonic()
@@ -108,6 +112,7 @@ def run_job(request: RunRequest, clock: Clock, stop: StopToken, *, stages: JobSt
         pending.extend(item for item in outcome.pending_frames if item not in pending)
         if outcome.export_status is not None:
             export_status = outcome.export_status
+        diagnostics.update(outcome.diagnostics)
         if name in {"verify", "publish"}:
             reserve = max(reserve, clock.monotonic() - stage_start)
         state = JobState(identity, verified, export, tuple(pending),

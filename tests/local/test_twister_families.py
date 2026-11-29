@@ -14,7 +14,7 @@ from dmd_optimizer.families import infer
 from scripts import lock_profile
 
 
-def test_fixed_twister_dump_has_exact_observed_family_baseline(tmp_path):
+def test_fixed_twister_dump_produces_static_maskable_families(tmp_path):
     value = os.environ.get("DMD_TWISTER_DUMP")
     if value is None:
         pytest.skip("set DMD_TWISTER_DUMP to qualify fixed Twister families")
@@ -34,7 +34,9 @@ def test_fixed_twister_dump_has_exact_observed_family_baseline(tmp_path):
 
     assert (coverage.occurrence_count, coverage.unique_frame_count, coverage.repeat_count) == (14_443, 10_301, 4_142)
     assert len(result.assignments) == 14_443
-    assert len(result.families) == 10_301
-    assert {family.status for family in result.families} == {"observed-only"}
+    assert len(result.families) < coverage.unique_frame_count
+    clustered = [family for family in result.families if family.status == "observed-clustered"]
+    assert clustered
+    assert any(family.required_ignore for family in clustered)
     assert result.unresolved == ()
     assert hashlib.file_digest(path.open("rb"), "sha256").hexdigest() == before

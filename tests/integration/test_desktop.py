@@ -146,6 +146,44 @@ def test_window_shows_result_labels_and_only_opens_verified_paths(qtbot, tmp_pat
     assert opened == [report, folder]
 
 
+def test_window_uses_static_pipeline_manifest_paths_without_guessing(qtbot, tmp_path):
+    report, folder = tmp_path / "report.html", tmp_path / "bundle"
+    report.write_text("<html></html>")
+    folder.mkdir()
+    controller = FakeController()
+    window = MainWindow(controller)
+    qtbot.addWidget(window)
+    result = RunResult("run", "completed", "observed", "static-corpus", "optimal-pool", "diagnostic-only",
+                       "revision", "revision", 0, "digest", 1, 0,
+                       {"manifest": {"pipeline_manifest": str(folder / "pipeline-manifest.json"),
+                                     "report_path": str(report), "companion_folder": str(folder)}})
+
+    controller.finished.emit(result)
+
+    assert window.open_report_button.isEnabled()
+    assert window.open_folder_button.isEnabled()
+    assert not window.open_project_button.isEnabled()
+
+
+def test_static_desktop_request_uses_only_locked_corpus_artifacts(tmp_path, monkeypatch):
+    from dmd_optimizer.ui.main import static_pipeline_request
+
+    root = tmp_path / "project"
+    for relative in ("twst_405.txt", "artifacts/task15-static-regenerated-v2-bg/corpus/corpus.sqlite3",
+                     "artifacts/task15-static-regenerated-v2-bg/families.json", "artifacts/task15-static-regenerated-v2-bg/options.json",
+                     "artifacts/task15-static-regenerated-v2-bg/solve/solution.json"):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"revision_digest": "revision"}) if path.name == "solution.json" else "fixture", encoding="utf-8")
+    monkeypatch.setattr("dmd_optimizer.ui.main.PROJECT_ROOT", root)
+    monkeypatch.setattr("dmd_optimizer.ui.main._locked_profile", lambda: object())
+
+    request = static_pipeline_request(tmp_path / "out")
+
+    assert request.canonical_dump == root / "twst_405.txt"
+    assert request.corpus_path.name == "corpus"
+
+
 def test_window_coalesces_rapid_progress_and_cancels_on_close(qtbot):
     """A progress flood or window close must not freeze the event loop or abandon cancellation."""
     controller = FakeController()

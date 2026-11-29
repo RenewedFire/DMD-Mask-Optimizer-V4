@@ -11,10 +11,12 @@ from typing import Sequence
 from dmd_optimizer.corpus import CorpusError, Revision, iter_occurrences, read_capture_metadata, read_frames, read_revision
 from dmd_optimizer.explore.coverage import CoverageReport
 
-from .model import Family, FamilySet, FieldEvidence, OccurrenceKey
+from .model import ComplementIndices, Family, FamilySet, FieldEvidence, OccurrenceKey
 from .fields import FieldError, render_domain
 
-_ALGORITHM = "finite-families-v1"
+_ALGORITHM = "finite-families-v2-compact"
+_LEGACY_ALGORITHM = "finite-families-v1"
+_STATIC_CLUSTER_DENOMINATOR = 64
 
 
 class FamilyError(ValueError):
@@ -33,6 +35,20 @@ def _canonical(value: object) -> bytes:
 
 def _digest(value: object) -> str:
     return hashlib.sha256(_canonical(value)).hexdigest()
+
+
+def compact_semantic(*, revision_digest, profile_sha256, families, assignments, unresolved):
+    """Digest v2 exact families by immutable frame IDs, not copied pixels."""
+    encoded = []
+    for family in families:
+        domain = ("corpus-frames", family.observed_frame_ids) if family.status in {"observed-only", "observed-clustered"} else family.domain_pixels
+        compared = ("all-except", family.must_compare.size, family.must_compare.excluded) if isinstance(family.must_compare, ComplementIndices) else family.must_compare
+        encoded.append((family.family_id, family.status, family.context, family.layout_id, family.animation_state,
+                        family.reference_frame_id, family.observed_frame_ids, domain, family.required_ignore,
+                        compared, family.evidence_ids, family.reason))
+    return {"schema_version": 1, "algorithm_version": _ALGORITHM, "revision_digest": revision_digest,
+            "profile_sha256": profile_sha256, "families": tuple(encoded), "assignments": assignments,
+            "unresolved": unresolved}
 
 
 def _scope(revision: Revision, project: Path, coverage: CoverageReport):
@@ -63,6 +79,58 @@ def _scope(revision: Revision, project: Path, coverage: CoverageReport):
 
 def _family_id(frame_ids: tuple[str, ...], context: str, layout: str, animation: str) -> str:
     return _digest([_ALGORITHM, context, layout, animation, frame_ids])
+
+
+def _global_clusters(rows, payloads: dict[str, bytes]) -> tuple[tuple[object, ...], ...]:
+    """Find recurring layouts across the whole corpus, independent of time.
+
+    Several deterministic sparse projections cheaply propose near-identical
+    layouts; every proposed edge is then checked against the complete native
+    frame.  The projections only save work—they never establish a family.
+    """
+    frame_ids = tuple(sorted({row.frame_id for row in rows}))
+    if not frame_ids:
+        return ()
+    size = len(payloads[frame_ids[0]])
+    sample_size = max(1, min(64, size // 8))
+    parent = {frame_id: frame_id for frame_id in frame_ids}
+
+    def root(frame_id):
+        while parent[frame_id] != frame_id:
+            parent[frame_id] = parent[parent[frame_id]]
+            frame_id = parent[frame_id]
+        return frame_id
+
+    def join(left, right):
+        left, right = root(left), root(right)
+        if left != right:
+            parent[max(left, right)] = min(left, right)
+
+    buckets: dict[tuple[int, bytes], list[str]] = {}
+    for ordinal in range(8):
+        positions = tuple((ordinal + index * 131) % size for index in range(sample_size))
+        for frame_id in frame_ids:
+            signature = bytes(payloads[frame_id][index] for index in positions)
+            bucket = buckets.setdefault((ordinal, signature), [])
+            if len(bucket) <= 512:
+                bucket.append(frame_id)
+    limit = max(1, size // _STATIC_CLUSTER_DENOMINATOR)
+    checked: set[tuple[str, str]] = set()
+    for bucket in buckets.values():
+        if len(bucket) > 512:
+            continue
+        for offset, left in enumerate(bucket):
+            for right in bucket[offset + 1:]:
+                pair = (left, right) if left < right else (right, left)
+                if pair in checked:
+                    continue
+                checked.add(pair)
+                if sum(a != b for a, b in zip(payloads[left], payloads[right])) <= limit:
+                    join(left, right)
+    components: dict[str, set[str]] = {}
+    for frame_id in frame_ids:
+        components.setdefault(root(frame_id), set()).add(frame_id)
+    return tuple(tuple(row for row in rows if row.frame_id in members) for members in components.values())
 
 
 def infer(revision: Revision, evidence: Sequence[FieldEvidence], *, project: Path, coverage: CoverageReport) -> FamilySet:
@@ -107,25 +175,39 @@ def infer(revision: Revision, evidence: Sequence[FieldEvidence], *, project: Pat
                                 min(frame_ids), tuple(sorted(frame_ids)), tuple(dict.fromkeys(domain)), required_ignore,
                                 must_compare, (item.evidence_id,), None), item.occurrence_keys))
         claimed.update(item.occurrence_keys)
-    remaining = {}
-    for row in selected:
-        if OccurrenceKey(row.capture_id, row.index) in claimed:
+    remaining_rows = [row for row in selected if OccurrenceKey(row.capture_id, row.index) not in claimed]
+    clustered: list[tuple[Family, tuple[OccurrenceKey, ...]]] = []
+    unclustered = {}
+    for cluster in _global_clusters(remaining_rows, payloads):
+        frame_ids = tuple(sorted({row.frame_id for row in cluster}))
+        keys = tuple(OccurrenceKey(row.capture_id, row.index) for row in cluster)
+        if len(frame_ids) < 2:
+            for row in cluster:
+                unclustered.setdefault(row.frame_id, []).append(OccurrenceKey(row.capture_id, row.index))
             continue
-        remaining.setdefault(row.frame_id, []).append(OccurrenceKey(row.capture_id, row.index))
-    for frame_id in sorted(remaining):
+        domain = tuple(payloads[frame_id] for frame_id in frame_ids)
+        required_ignore = tuple(index for index in range(len(domain[0])) if len({bool(frame[index]) for frame in domain}) > 1)
+        must_compare = ComplementIndices(len(domain[0]), required_ignore)
+        layout = f"global-layout-{max(1, len(domain[0]) // _STATIC_CLUSTER_DENOMINATOR)}"
+        family_id = _family_id(frame_ids, "static-global", layout, "observed")
+        clustered.append((Family(family_id, "observed-clustered", "static-global", layout, "observed",
+                                 frame_ids[0], frame_ids, domain, required_ignore, must_compare,
+                                 (), "static-global-layout"), keys))
+    for frame_id in sorted(unclustered):
         pixels = payloads[frame_id]
         family_id = _family_id((frame_id,), "exact", "exact", "exact")
-        all_positions = tuple(range(len(pixels)))
+        all_positions = ComplementIndices(len(pixels), ())
         families.append(Family(family_id, "observed-only", "exact", "exact", "exact", frame_id, (frame_id,),
                                (pixels,), (), all_positions, (), None))
     assignments = [(key, family.family_id) for family, keys in promoted for key in keys]
+    assignments.extend((key, family.family_id) for family, keys in clustered for key in keys)
     assignments.extend((key, _family_id((frame_id,), "exact", "exact", "exact"))
-                       for frame_id, keys in remaining.items() for key in keys)
+                       for frame_id, keys in unclustered.items() for key in keys)
     assignments = tuple(sorted(assignments))
     families.extend(family for family, _ in promoted)
+    families.extend(family for family, _ in clustered)
     frozen_families = tuple(sorted(families, key=lambda item: item.family_id))
-    semantic = {"schema_version": 1, "algorithm_version": _ALGORITHM, "revision_digest": revision.digest,
-                "profile_sha256": coverage.profile_sha256, "families": frozen_families, "assignments": assignments,
-                "unresolved": sorted(unresolved)}
+    semantic = compact_semantic(revision_digest=revision.digest, profile_sha256=coverage.profile_sha256,
+                                families=frozen_families, assignments=assignments, unresolved=tuple(sorted(unresolved)))
     return FamilySet(1, _ALGORITHM, revision.digest, coverage.profile_sha256, frozen_families,
                      assignments, tuple(sorted(unresolved)), _digest(semantic))

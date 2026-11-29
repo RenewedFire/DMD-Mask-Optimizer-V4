@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import sys
+import json
 from pathlib import Path
 from typing import Callable
+from types import SimpleNamespace
 
 from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QCloseEvent, QDesktopServices
@@ -12,9 +14,45 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFormLayout, QHBoxLayo
                                QLabel, QLineEdit, QMainWindow, QPushButton, QSpinBox,
                                QVBoxLayout, QWidget)
 
+from dmd_optimizer.controller.run import run_job
+from dmd_optimizer.pipeline import StaticPipelineRequest, make_static_stages
+
 from .inputs import InputValidationError, validate_inputs
 from .job_controller import JobController, ProgressView
 from .results import ResultView
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _artifact_root(root: Path = PROJECT_ROOT) -> Path:
+    return root / "artifacts" / "task15-static-regenerated-v2-bg"
+
+
+def _locked_profile():
+    solution = _artifact_root() / "solve" / "solution.json"
+    return SimpleNamespace(profile_sha256=json.loads(solution.read_text(encoding="utf-8"))["profile_sha256"], mask_cap=64)
+
+
+def static_pipeline_request(output_dir: Path) -> StaticPipelineRequest:
+    """Use the fixed build corpus; UI-selected optional dumps never replace it."""
+    root = PROJECT_ROOT
+    artifact_root = _artifact_root(root)
+    solution = artifact_root / "solve" / "solution.json"
+    return StaticPipelineRequest(
+        root / "twst_405.txt",
+        artifact_root / "corpus",
+        artifact_root / "families.json",
+        artifact_root / "options.json",
+        solution,
+        Path(output_dir),
+        _locked_profile(),
+        corpus_revision=json.loads(solution.read_text(encoding="utf-8"))["revision_digest"],
+    )
+
+
+def _run_static(request, clock, stop, *, progress):
+    return run_job(request, clock, stop, stages=make_static_stages(static_pipeline_request(request.output_dir)), progress=progress)
 
 
 class MainWindow(QMainWindow):
@@ -23,7 +61,7 @@ class MainWindow(QMainWindow):
     def __init__(self, controller: JobController | None = None,
                  opener: Callable[[Path], object] | None = None) -> None:
         super().__init__()
-        self.controller = controller or JobController()
+        self.controller = controller or JobController(runner=_run_static)
         self._opener = opener or (lambda path: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))))
         self._result_view: ResultView | None = None
         self.setWindowTitle("DMD Mask Optimizer")
@@ -62,7 +100,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(root)
         form = QFormLayout()
         form.addRow("ROM", self._with_button(self.rom_path, "Load ROM", self._choose_rom))
-        form.addRow("Optional dumps", self._with_button(self.dump_paths, "Add Dumps", self._choose_dumps))
+        form.addRow("Additional dumps (ignored)", self._with_button(self.dump_paths, "Add Dumps", self._choose_dumps))
         form.addRow("Output folder", self._with_button(self.output_path, "Choose", self._choose_output))
         form.addRow("Run limit (seconds)", self.budget_seconds)
         form.addRow("Prior run", self.prior_run_path)
@@ -118,7 +156,7 @@ class MainWindow(QMainWindow):
         except (InputValidationError, RuntimeError) as error:
             self.status.setText(str(error))
         else:
-            self.status.setText("Job started using the locked static corpus.")
+            self.status.setText("Job started using the locked static corpus; additional dumps are not used.")
 
     def _resume(self) -> None:
         try:

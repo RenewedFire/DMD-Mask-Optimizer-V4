@@ -65,6 +65,15 @@ def solve(pool, profile, stop, *, families, time_limit_seconds: float):
     if stop.stopped():
         return _result(pool, families, cap, "unknown", stop_reason="cancelled-before-solve")
 
+    # The observed-only fallback produces exactly one unmasked option per
+    # family.  Its optimum is provable without constructing a CP-SAT model:
+    # every family must take its sole option and no custom masks are used.
+    if all(len(by_family[family_id]) == 1 and by_family[family_id][0].mask_id is None for family_id in family_ids):
+        assignment = tuple((family_id, by_family[family_id][0].option_id) for family_id in family_ids)
+        result = _result(pool, families, cap, "optimal-pool", assignment=assignment, masks=(), lower_bound=0)
+        validate_result(result, pool, families, mask_cap=cap)
+        return result
+
     model = cp_model.CpModel()
     choices = {option.option_id: model.new_bool_var(f"option_{offset}") for offset, option in enumerate(sorted(pool.options, key=lambda item: item.option_id))}
     masks = {mask_id: model.new_bool_var(f"mask_{offset}") for offset, mask_id in enumerate(sorted({item.mask_id for item in pool.options if item.mask_id is not None}))}

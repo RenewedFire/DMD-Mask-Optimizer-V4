@@ -43,6 +43,48 @@ def test_exact_baseline_preserves_training_occurrences_and_ignores_validation(tm
     assert result.unresolved == ()
 
 
+def test_static_inference_groups_nearby_frames_and_marks_their_variable_pixels(tmp_path):
+    """Static dump analysis must create a real maskable family without renderer evidence."""
+    from dmd_optimizer.families import infer
+
+    project = tmp_path / "corpus"
+    revision = append_capture(project, _source(), [
+        _item(0, b"\x00" * 8),
+        _item(1, b"\x01" + b"\x00" * 7),
+        _item(2, b"\x03" * 8),
+    ])
+    row = next(iter(__import__("dmd_optimizer.corpus", fromlist=["iter_occurrences"]).iter_occurrences(project, revision.digest)))
+
+    result = infer(revision, (), project=project, coverage=_coverage(revision, ((row.capture_id, 0),)))
+
+    clustered = [family for family in result.families if family.status == "observed-clustered"]
+    assert len(clustered) == 1
+    assert clustered[0].domain_pixels == (b"\x00" * 8, b"\x01" + b"\x00" * 7)
+    assert clustered[0].required_ignore == (0,)
+    assert tuple(clustered[0].must_compare) == tuple(range(1, 8))
+    assert type(clustered[0].must_compare).__name__ == "ComplementIndices"
+    assert len(result.assignments) == 3
+
+
+def test_static_inference_groups_matching_layouts_across_unrelated_frames(tmp_path):
+    from dmd_optimizer.families import infer
+
+    project = tmp_path / "corpus"
+    revision = append_capture(project, _source(), [
+        _item(0, b"\x00" * 8),
+        _item(1, b"\x03" * 8),  # unrelated display between two Shoot-Lock-like states
+        _item(2, b"\x01" + b"\x00" * 7),
+    ])
+    row = next(iter(__import__("dmd_optimizer.corpus", fromlist=["iter_occurrences"]).iter_occurrences(project, revision.digest)))
+
+    result = infer(revision, (), project=project, coverage=_coverage(revision, ((row.capture_id, 0),)))
+
+    clustered = [family for family in result.families if family.status == "observed-clustered"]
+    assert len(clustered) == 1
+    assert clustered[0].domain_pixels == (b"\x00" * 8, b"\x01" + b"\x00" * 7)
+    assert clustered[0].required_ignore == (0,)
+
+
 def test_scope_and_evidence_fail_closed(tmp_path):
     from dmd_optimizer.families import FamilyError, FieldEvidence, FieldSpec, OccurrenceKey, infer
 

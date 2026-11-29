@@ -13,6 +13,15 @@ or live-source intake to analyze this build's static dump. Use direct corpus
 analysis and ordinary unit/integration tests instead. Any later change to this
 rule requires an explicit user decision and a new locked input revision.
 
+## Locked input revision 2 — interactive optimizer UI test
+
+The user explicitly approved one interactive source-based test of the DMD Mask
+Optimizer UI against the same immutable `twst_405.txt` corpus. This exception
+permits launching the optimizer UI only to select the locked local inputs and
+observe its static result presentation. It does not permit launching or driving
+ColorizingDMD, VPinMAME, a bridge, a recorder, a watcher, or any live source.
+The source dump, SHA-256, and regenerated static corpus remain unchanged.
+
 ## ColorizingDMD import boundary
 
 The optimizer must never reconstruct or serialize `twst_405.txt` into derived

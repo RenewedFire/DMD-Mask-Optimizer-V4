@@ -5,6 +5,28 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+@dataclass(frozen=True)
+class ComplementIndices:
+    """All positions in a panel except a sorted set of variable positions."""
+
+    size: int
+    excluded: tuple[int, ...]
+
+    def __iter__(self):
+        cursor = 0
+        for index in self.excluded:
+            while cursor < index:
+                yield cursor
+                cursor += 1
+            cursor = index + 1
+        while cursor < self.size:
+            yield cursor
+            cursor += 1
+
+    def __len__(self):
+        return self.size - len(self.excluded)
+
+
 @dataclass(frozen=True, order=True)
 class OccurrenceKey:
     capture_id: str
@@ -59,7 +81,7 @@ class Family:
     observed_frame_ids: tuple[str, ...]
     domain_pixels: tuple[bytes, ...]
     required_ignore: tuple[int, ...]
-    must_compare: tuple[int, ...]
+    must_compare: tuple[int, ...] | ComplementIndices
     evidence_ids: tuple[str, ...]
     reason: str | None
 

@@ -40,6 +40,11 @@ def test_option_pool_round_trip_is_canonical_and_validated(tmp_path: Path):
     assert path.read_bytes() == first
     assert read_option_pool(path) == pool
 
+    shape_pool = replace(pool, options=(replace(pool.options[0], option_id="shape-option", shape=True),))
+    shape_pool = replace(shape_pool, digest=option_pool_digest(shape_pool))
+    write_option_pool(shape_pool, path)
+    assert read_option_pool(path) == shape_pool
+
     forged = replace(pool, options=(replace(pool.options[0], family_id="unknown"),))
     forged = replace(forged, digest=option_pool_digest(forged))
     with pytest.raises(ManifestError, match="unknown family"):

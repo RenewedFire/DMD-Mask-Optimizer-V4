@@ -1,12 +1,17 @@
-"""Release-gate reporting for the immutable Twister qualification input."""
+"""Release-gate reporting through the same immutable static pipeline as the UI."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
 import json
-import subprocess
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
+
+from dmd_optimizer.pipeline import PipelineIdentityError, StaticPipelineRequest, run_static_pipeline
+
+STATIC_ARTIFACT_RELATIVE = Path("artifacts") / "task15-static-regenerated-v2-bg"
 
 
 @dataclass(frozen=True)
@@ -21,34 +26,61 @@ class QualificationReport:
         return path
 
 
+class _Stop:
+    def stopped(self) -> bool:
+        return False
+
+
+def _profile(solution: Path):
+    document = json.loads(solution.read_text(encoding="utf-8"))
+    return SimpleNamespace(profile_sha256=document["profile_sha256"], mask_cap=64)
+
+
+def _request(fixtures: Path, output: Path) -> StaticPipelineRequest:
+    root = Path(__file__).resolve().parents[2]
+    artifact_root = root / STATIC_ARTIFACT_RELATIVE
+    solution = artifact_root / "solve" / "solution.json"
+    return StaticPipelineRequest(
+        Path(fixtures) / "twst_405.txt",
+        artifact_root / "corpus",
+        artifact_root / "families.json",
+        artifact_root / "options.json",
+        solution,
+        Path(output) / "pipeline",
+        _profile(solution),
+        corpus_revision=json.loads(solution.read_text(encoding="utf-8"))["revision_digest"],
+    )
+
+
 def qualify(build: Path, fixtures: Path, output: Path, *, budget_seconds: float = 1800) -> QualificationReport:
-    """Report readiness without substituting a dynamic source for the locked corpus."""
+    """Run one static handoff; cached editor JSON never counts as a release result."""
     corpus = Path(fixtures) / "twst_405.txt"
     expected = "f711aec5d42fdc423ca02bfd2c8f05c158afaee27a97acdbf59d532b81095b11"
     corpus_ok = corpus.is_file() and hashlib.sha256(corpus.read_bytes()).hexdigest() == expected
-    root = Path(__file__).resolve().parents[2]
-    bounded = root / "scripts" / "run_bounded_job.py"
-    corpus_db = root / "artifacts" / "task6-static-final" / "test_twister_dump_import_and_r0" / "twister-corpus" / "corpus.sqlite3"
-    solution = root / "artifacts" / "task10-static-solve-02" / "solution.json"
-    task11 = root / "artifacts" / "task11-direct-reopen-export-probe-02" / "result.json"
-    bounded_ok = False
-    if bounded.is_file() and corpus_db.is_file() and solution.is_file():
-        completed = subprocess.run([sys.executable, str(bounded), "--corpus", str(corpus_db), "--solution", str(solution),
-                                    "--output", str(Path(output) / "bounded"), "--budget-seconds", str(budget_seconds)],
-                                   cwd=root, text=True, capture_output=True, check=False)
-        bounded_ok = completed.returncode == 0 and json.loads(completed.stdout).get("checkpoint_digest") is not None
-    editable_ok = False
-    if task11.is_file():
-        document = json.loads(task11.read_text(encoding="utf-8"))
-        response = document.get("response", {})
-        editable_ok = response.get("status") == "ok" and response.get("observations", {}).get("decoder_loaded_export") is True
+    pipeline = None
+    pipeline_error = None
+    if corpus_ok:
+        try:
+            pipeline = run_static_pipeline(_request(fixtures, output), deadline=time.monotonic() + budget_seconds, stop=_Stop())
+        except (PipelineIdentityError, OSError, ValueError) as error:
+            pipeline_error = str(error)
     gates = {
         "package": "pass" if Path(build).exists() else "blocked",
         "fixed_corpus": "pass" if corpus_ok else "blocked",
-        "bounded_run": "pass" if bounded_ok else "blocked",
-        "editable_project": "pass" if editable_ok else "blocked",
+        "identity": "pass" if pipeline is not None else "blocked",
+        "pipeline": "pass" if pipeline is not None else "blocked",
+        "project": "pass" if pipeline is not None and pipeline.project_path is not None else "blocked",
+        "coverage": "pass" if pipeline is not None and pipeline.verified_revision else "blocked",
+        "capacity": "pass" if pipeline is not None else "blocked",
+        "deadline": "pass" if pipeline is not None else "blocked",
+        "cancel": "blocked",
+        "resume": "blocked",
     }
     status = "pass" if all(value == "pass" for value in gates.values()) else "blocked"
     report = QualificationReport(status, gates)
-    report.write(Path(output))
+    path = report.write(Path(output))
+    if pipeline_error:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["pipeline_error"] = pipeline_error
+        path.write_text(json.dumps(document, sort_keys=True), encoding="utf-8")
     return report

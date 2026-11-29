@@ -4,7 +4,7 @@
 
 **Goal:** Freeze reproducible, evidence-backed recognition families for Task 9 while preserving exact references for every unsupported input.
 
-**Architecture:** Read an immutable corpus and the Task 7 training-session selection. Start from exact native frames, discover candidate changes within captures, and accept dynamic groups only against an explicit finite field model. Freeze domains, pixel constraints, evidence and occurrence mappings into a hashed manifest; uncertainty never requires manual grouping approval.
+**Architecture:** Read an immutable corpus and the Task 7 training-session selection. Start from exact native frames, discover candidate layouts across the complete selected corpus (not merely adjacent occurrences), and accept dynamic groups only against an explicit finite field model. Freeze domains, pixel constraints, evidence and occurrence mappings into a hashed manifest; uncertainty never requires manual grouping approval.
 
 **Tech Stack:** Existing Python standard library, SQLite corpus APIs, immutable dataclasses, canonical JSON and pytest. No new packages, native builds or application automation.
 
@@ -17,6 +17,8 @@
 - Reuse the immutable corpus capture created from that fixed source. Do not launch VPinMAME, ColorizingDMD, an interactive test harness, a dump recorder, or a separate application process to qualify Task 8. One direct source import per new corpus revision is sufficient.
 - Expected observed input: 14,443 occurrences, 10,301 unique frames, 4,142 repeats. Task 7 reports supplied-dumps, observed-only, unknown reachable total and no independent validation sessions.
 - Freeze established domains before mask selection. Never split an established family merely to lower the mask count. Task 9 owns CRC/mask feasibility and incompatible-family rejection.
+- Family membership is global across the selected immutable corpus. A recurring display layout must be grouped even when its appearances are separated in gameplay; timestamp/order is supporting evidence only and never a grouping boundary.
+- A family's dynamic region is the union of every pixel that varies across its complete accepted global domain. A score/status region remains dynamic even if it happens not to change in an individual local subset. Static text, artwork and layout pixels remain must-compare.
 - Existing colored projects are unnecessary. Do not write ColorizingDMD, VPinMAME, registry, source dump or existing output runs.
 - Outputs belong in a fresh `artifacts/task8-<run-id>/` directory. Preserve user changes and leave all work uncommitted.
 - Observations and shape similarity cannot prove unseen values. Synthetic model verification is distinguished from a proven connection to the ROM renderer. Do not claim exhaustive ROM coverage or independent real validation.
@@ -30,6 +32,10 @@
 5. Unsupported rendering, excessive domains, stale identity and conflicting evidence must preserve exact fallbacks with reasons, without silently trimming an accepted domain (Units 2 and 3 rejection tests).
 
 ## Decisions and interfaces
+
+### Global-layout family revision
+
+The original adjacent-frame proposal is superseded for the fixed static corpus. Build candidate families by comparing every eligible unique frame against global layout signatures, then reconcile all matching occurrences into one family regardless of temporal separation. Use conservative structural similarity to propose a layout; accept it only when the complete observed domain proves its fixed pixels and dynamic-pixel union. Do not create a special-case path for a named screen such as “Shoot Lock.” The same rule applies to every display in the dump.
 
 The existing `Revision` holds counts and a digest but no corpus path or pixels. Extend the original conceptual API explicitly rather than inventing fields on it:
 
@@ -76,7 +82,8 @@ Limit one proposed model to 4,096 joint tuples and 64 MiB of generated native pi
 - [ ] Write `test_validation_never_changes_fitted_families`: modifying only held-out pixels or withheld labels cannot alter accepted training families. With a fixed matching revision fixture, compare semantic family specifications excluding input identity.
 - [ ] Run the unit file; observe the new behavior fail before implementation.
 - [ ] Implement finite rendering and complete domain checking. Accept a group only when all claimed observed members match and evidence passes identity/provenance checks. Conflicting evidence yields separate exact references, never order-dependent acceptance. Synthetic evidence remains identified as synthetic; Twister gets no invented ROM evidence.
-- [ ] Implement cheap automatic proposals from adjacent distinct frames within each selected capture/session, using native pixel differences and their bounding rectangles. Never compare across resets. Emit pair/reason diagnostics for changing regions; no OCR or all-pairs scan. Unsupported proposals leave baseline assignments intact, so execution requires no manual grouping step.
+- [ ] Implement deterministic global-layout proposals over every selected unique frame. Use bounded structural fingerprints/indexes to avoid a quadratic all-pairs scan, but do not restrict candidates to adjacent frames or a capture/session window. Reconcile all matching occurrences, including repeated layouts that recur after unrelated gameplay.
+- [ ] For every accepted global family, compute `required_ignore` as the union of pixels that vary anywhere in its complete observed domain. A pixel that is unchanged in a local subset remains ignored when it varies elsewhere in that same family. Preserve every non-varying pixel as must-compare and reject merges that would hide static labels, artwork, animation, or another layout.
 - [ ] Compute exact required-ignore and must-compare sets over every accepted domain frame. Preserve context/layout/state boundaries. Rerun the focused unit tests and require all to pass.
 
 ## Unit 3: Freeze the manifest and prove the static Twister handoff

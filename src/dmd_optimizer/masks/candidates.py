@@ -4,11 +4,53 @@ from dataclasses import replace
 from .model import MaskOption, OptionPool, Rejection, option_pool_digest
 
 def _digest(value: bytes) -> str: return hashlib.sha256(value).hexdigest()
-def _compared(frame: bytes, ignore: bytes | None) -> bytes: return frame if ignore is None else bytes(value for value, masked in zip(frame, ignore) if not masked)
+def _compared(frame: bytes, ignore: bytes | None, *, shape=False) -> bytes:
+    values = (1 if value else 0 for value in frame) if shape else frame
+    return bytes(values) if ignore is None else bytes(value for value, masked in zip(values, ignore) if not masked)
 def _mask_id(ignore: bytes, width: int, height: int) -> str:
     return _digest(width.to_bytes(4, "big") + height.to_bytes(4, "big") + ignore)
 
-def check_candidate(family, reference: bytes, ignore: bytes | None, negatives: tuple[bytes,...], *, width: int, height: int, native_shades: int):
+
+def _fingerprint_state(all_domains, *, native_shades: int, shape=False):
+    frames = tuple(dict.fromkeys(pixel for domain in all_domains.values() for pixel in domain))
+    if not frames:
+        return (), (), {}
+    width = len(frames[0])
+    tokens = tuple(tuple(int.from_bytes(hashlib.blake2b(position.to_bytes(2, "big") + bytes((shade,)), digest_size=16).digest(), "big")
+                         for shade in range(native_shades)) for position in range(width))
+    full = {}
+    for pixels in frames:
+        value = 0
+        for index, shade in enumerate(pixels):
+            shade = int(bool(shade)) if shape else shade
+            value ^= tokens[index][shade]
+        full[pixels] = value
+    return frames, tokens, full
+
+
+def _fingerprint_index(all_domains, ignore: bytes | None, *, native_shades: int, shape=False, state=None):
+    """Return exact-comparison candidates without materializing masked frames.
+
+    XOR fingerprints are only a shortlist: callers still compare bytes before
+    deciding that two masked frames are equal.  That makes the index safe even
+    in the vanishingly unlikely event of a fingerprint collision.
+    """
+    frames, tokens, full = state or _fingerprint_state(all_domains, native_shades=native_shades, shape=shape)
+    masked_positions = () if ignore is None else tuple(index for index, masked in enumerate(ignore) if masked)
+    frame_signature = {}
+    for pixels in frames:
+        value = full[pixels]
+        for index in masked_positions:
+            shade = int(bool(pixels[index])) if shape else pixels[index]
+            value ^= tokens[index][shade]
+        frame_signature[pixels] = value
+    signatures: dict[int, list[tuple[str, bytes]]] = {}
+    for owner, domain in all_domains.items():
+        for pixels in domain:
+            signatures.setdefault(frame_signature[pixels], []).append((owner, pixels))
+    return {pixels: tuple(signatures[frame_signature[pixels]]) for pixels in frames}
+
+def check_candidate(family, reference: bytes, ignore: bytes | None, negatives: tuple[bytes,...], *, width: int, height: int, native_shades: int, shape=False):
     size = width * height
     if len(reference) != size or any(value >= native_shades for value in reference): raise ValueError("invalid reference")
     if ignore is not None and (len(ignore) != size or any(value > 1 for value in ignore)): return Rejection(family.family_id, None, "invalid-bitmap", None, None, None, None)
@@ -18,21 +60,21 @@ def check_candidate(family, reference: bytes, ignore: bytes | None, negatives: t
     if any(masked[index] for index in family.must_compare): return Rejection(family.family_id, mask_id, "must-compare-violation", None, None, None, None)
     for index in family.required_ignore:
         if not masked[index]: return Rejection(family.family_id, mask_id, "positive-variability", None, None, None, None)
-    expected = _compared(reference, ignore); crc = zlib.crc32(expected) & 0xffffffff
+    expected = _compared(reference, ignore, shape=shape); crc = zlib.crc32(expected) & 0xffffffff
     for positive in family.domain_pixels:
-        if _compared(positive, ignore) != expected: return Rejection(family.family_id, mask_id, "positive-variability", _digest(positive), crc, zlib.crc32(_compared(positive, ignore)) & 0xffffffff, positive)
+        if _compared(positive, ignore, shape=shape) != expected: return Rejection(family.family_id, mask_id, "positive-variability", _digest(positive), crc, zlib.crc32(_compared(positive, ignore, shape=shape)) & 0xffffffff, positive)
     for negative in negatives:
-        candidate = _compared(negative, ignore); actual = zlib.crc32(candidate) & 0xffffffff
+        candidate = _compared(negative, ignore, shape=shape); actual = zlib.crc32(candidate) & 0xffffffff
         if candidate == expected: return Rejection(family.family_id, mask_id, "equal-compared-bytes", _digest(negative), crc, actual, negative)
         if actual == crc: return Rejection(family.family_id, mask_id, "crc-collision", _digest(negative), crc, actual, negative)
     domain = _digest(b"".join(family.domain_pixels))
-    option_id = _digest((family.family_id + (mask_id or "unmasked") + domain).encode())
-    return MaskOption(option_id, family.family_id, family.reference_frame_id, mask_id, ignore, crc, False, len(family.domain_pixels), len(negatives), domain)
+    option_id = _digest((family.family_id + (mask_id or "unmasked") + domain + ("shape" if shape else "normal")).encode())
+    return MaskOption(option_id, family.family_id, family.reference_frame_id, mask_id, ignore, crc, shape, len(family.domain_pixels), len(negatives), domain)
 
 def generate(families, revision, profile, *, project=None, existing_masks=()):
     if families.revision_digest != revision.digest or families.profile_sha256 != profile.profile_sha256:
         raise ValueError("family identity does not match revision/profile")
-    if families.schema_version != 1 or families.algorithm_version != "finite-families-v1":
+    if families.schema_version != 1 or families.algorithm_version not in {"finite-families-v1", "finite-families-v2-compact"}:
         raise ValueError("unsupported family manifest")
     size = profile.width * profile.height
     for family in families.families:
@@ -62,60 +104,50 @@ def generate(families, revision, profile, *, project=None, existing_masks=()):
     ordered_families = tuple(sorted(families.families, key=lambda item: item.family_id))
     all_domains = {family.family_id: tuple(family.domain_pixels) for family in ordered_families}
     total_inputs = sum(len(domain) for domain in all_domains.values())
-    required_masks = []
+    requested: dict[tuple[bytes | None, bool], list] = {}
     for item in ordered_families:
         bitmap = bytearray(size)
         for index in item.required_ignore:
             bitmap[index] = 1
-        if any(bitmap):
-            required_masks.append(bytes(bitmap))
+        own_mask = bytes(bitmap) if any(bitmap) else None
+        # A required mask is the smallest safe candidate.  Do not synthesize
+        # pair/triple unions from unrelated families: doing so turns a static
+        # corpus into an O(families x masks x frames) search.
+        masks = ((own_mask, False), *((mask, False) for mask in existing_masks))
+        raw_shape_variation = any(len({frame[index] for frame in item.domain_pixels}) > 1 for index in item.must_compare)
+        if item.status == "observed-clustered" and raw_shape_variation:
+            masks += ((own_mask, True),)
+        for ignore, shape in dict.fromkeys(masks):
+            masked = bytes(size) if ignore is None else ignore
+            if (any(masked[index] for index in item.must_compare)
+                    or any(not masked[index] for index in item.required_ignore)):
+                continue
+            requested.setdefault((ignore, shape), []).append(item)
 
-    def union(left: bytes, right: bytes) -> bytes:
-        return bytes(bool(a or b) for a, b in zip(left, right))
-
-    seeds = tuple(sorted(dict.fromkeys((*existing_masks, *required_masks)), key=lambda item: _mask_id(item, profile.width, profile.height)))
-    pairs = []
-    for offset, left in enumerate(seeds):
-        for right in seeds[offset + 1:]:
-            pairs.append(union(left, right))
-            if len(pairs) == 256:
-                break
-        if len(pairs) == 256:
-            break
-    triples = []
-    for pair in pairs:
-        for seed in seeds:
-            triples.append(union(pair, seed))
-            if len(triples) == 64:
-                break
-        if len(triples) == 64:
-            break
-    candidates = tuple(dict.fromkeys((*seeds, *pairs, *triples)))
-    full_crc_index: dict[int, list[tuple[str, bytes]]] = {}
-    for family_id, domain in all_domains.items():
-        for pixels in domain:
-            full_crc_index.setdefault(zlib.crc32(pixels) & 0xffffffff, []).append((family_id, pixels))
-    for family in ordered_families:
-        masks = (None, *candidates)
-        accepted = False
-        for ignore in dict.fromkeys(masks):
-            if ignore is None:
-                result = check_candidate(family, family.domain_pixels[0], None, (), width=profile.width, height=profile.height, native_shades=profile.native_shades)
-                if not isinstance(result, Rejection):
-                    for owner, pixels in full_crc_index[result.crc32]:
-                        if owner == family.family_id:
-                            continue
-                        reason = "equal-compared-bytes" if pixels == family.domain_pixels[0] else "crc-collision"
-                        result = Rejection(family.family_id, None, reason, _digest(pixels), result.crc32, result.crc32, pixels)
-                        break
-                    if not isinstance(result, Rejection):
-                        result = replace(result, negative_count=total_inputs - len(family.domain_pixels))
+    accepted_by_family = {family.family_id: False for family in ordered_families}
+    ordered_masks = sorted(requested, key=lambda item: (item[1], "" if item[0] is None else _mask_id(item[0], profile.width, profile.height)))
+    fingerprint_states = {shape: _fingerprint_state(all_domains, native_shades=profile.native_shades, shape=shape) for shape in (False, True)}
+    for ignore, shape in ordered_masks:
+        shortlist = _fingerprint_index(all_domains, ignore, native_shades=profile.native_shades, shape=shape, state=fingerprint_states[shape])
+        for family in requested[(ignore, shape)]:
+            result = check_candidate(family, family.domain_pixels[0], ignore, (), width=profile.width,
+                                     height=profile.height, native_shades=profile.native_shades, shape=shape)
+            if not isinstance(result, Rejection):
+                compared = _compared(family.domain_pixels[0], ignore, shape=shape)
+                conflict = next((item for item in shortlist[family.domain_pixels[0]]
+                                 if item[0] != family.family_id and _compared(item[1], ignore, shape=shape) == compared), None)
+                if conflict is not None:
+                    owner, pixels = conflict
+                    result = Rejection(family.family_id, result.mask_id, "equal-compared-bytes", _digest(pixels),
+                                       result.crc32, result.crc32, pixels)
+                else:
+                    result = replace(result, negative_count=total_inputs - len(family.domain_pixels))
+            if isinstance(result, Rejection):
+                rejections.append(result)
             else:
-                negatives = tuple(pixel for key, domain in all_domains.items() if key != family.family_id for pixel in domain)
-                result = check_candidate(family, family.domain_pixels[0], ignore, negatives, width=profile.width, height=profile.height, native_shades=profile.native_shades)
-            if isinstance(result, Rejection): rejections.append(result)
-            else: options.append(result); accepted = True
-        if not accepted: missing.append(family.family_id)
+                options.append(result)
+                accepted_by_family[family.family_id] = True
+    missing.extend(family_id for family_id, accepted in accepted_by_family.items() if not accepted)
     scope = _digest(b"".join(pixel for domain in all_domains.values() for pixel in domain))
     semantic = "|".join(option.option_id for option in options).encode()
     draft = OptionPool(1, "mask-candidates-v1", revision.digest, families.digest, profile.profile_sha256, scope, (256,64), tuple(options), tuple(rejections), tuple(missing), True, "")
