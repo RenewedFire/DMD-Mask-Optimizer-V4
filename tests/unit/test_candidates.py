@@ -23,6 +23,33 @@ def test_candidate_rejects_same_compared_bytes_for_negative():
     assert isinstance(result, Rejection) and result.reason == "equal-compared-bytes"
 
 
+def test_shape_candidate_accepts_static_lit_geometry_with_shading_changes():
+    from dmd_optimizer.masks import Rejection, check_candidate
+
+    family = _family((b"\x01\x00\x00\x00", b"\x03\x00\x00\x00"), (), (0, 1, 2, 3))
+    normal = check_candidate(family, family.domain_pixels[0], None, (), width=2, height=2, native_shades=4)
+    shaped = check_candidate(family, family.domain_pixels[0], None, (), width=2, height=2, native_shades=4, shape=True)
+
+    assert isinstance(normal, Rejection) and normal.reason == "positive-variability"
+    assert not isinstance(shaped, Rejection) and shaped.shape is True
+
+
+def test_masked_fingerprint_index_shortlists_only_potential_equal_comparisons():
+    from dmd_optimizer.masks.candidates import _fingerprint_index
+
+    domains = {
+        "left": (b"\x00\x01\x00\x00",),
+        "same-after-mask": (b"\x03\x01\x00\x00",),
+        "different": (b"\x00\x02\x00\x00",),
+    }
+    index = _fingerprint_index(domains, b"\x01\x00\x00\x00", native_shades=4)
+
+    left_matches = {owner for owner, _ in index[b"\x00\x01\x00\x00"]}
+    same_matches = {owner for owner, _ in index[b"\x03\x01\x00\x00"]}
+    assert left_matches == {"left", "same-after-mask"}
+    assert same_matches == {"left", "same-after-mask"}
+
+
 def test_generate_reports_option_and_unrepresentable_family():
     from types import SimpleNamespace
     from dmd_optimizer.families.model import FamilySet
@@ -35,7 +62,7 @@ def test_generate_reports_option_and_unrepresentable_family():
     assert pool.families_without_options == ()
 
 
-def test_generate_offers_deduplicated_required_mask_unions_to_each_family():
+def test_generate_uses_each_familys_required_mask_without_speculative_unions():
     from types import SimpleNamespace
     from dmd_optimizer.families.model import FamilySet
     from dmd_optimizer.masks import generate
@@ -48,9 +75,11 @@ def test_generate_offers_deduplicated_required_mask_unions_to_each_family():
     pool = generate(families, SimpleNamespace(digest="r"),
                     SimpleNamespace(width=2, height=2, native_shades=4, profile_sha256="p"), project=None)
 
-    shared = [item for item in pool.options if item.ignore == b"\x01\x01\x00\x00"]
-    assert {item.family_id for item in shared} == {"family", "right"}
-    assert len({item.mask_id for item in shared}) == 1
+    assert {(item.family_id, item.ignore) for item in pool.options if item.ignore is not None} == {
+        ("family", b"\x01\x00\x00\x00"),
+        ("right", b"\x00\x01\x00\x00"),
+    }
+    assert all(item.ignore != b"\x01\x01\x00\x00" for item in pool.options)
 
 
 def test_custom_mask_identity_includes_geometry_and_rejection_keeps_mask_id():

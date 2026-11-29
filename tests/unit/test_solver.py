@@ -136,6 +136,22 @@ def test_solve_uses_stable_option_id_tie_break():
     assert result.assignment == (("a", "a-option"),)
 
 
+def test_solve_skips_cpsat_for_one_unmasked_option_per_family(monkeypatch):
+    from dmd_optimizer.solve import solve
+    import dmd_optimizer.solve.cover as cover
+
+    families = _families()
+    pool = _pool(tuple(_option(f"{family}-free", family, None) for family in ("a", "b", "c")))
+    pool = replace(pool, family_digest=families.digest, digest="")
+    pool = replace(pool, digest=option_pool_digest(pool))
+    monkeypatch.setattr(cover.cp_model, "CpModel", lambda: (_ for _ in ()).throw(AssertionError("CP-SAT should not run")))
+
+    result = solve(pool, SimpleNamespace(profile_sha256="profile", mask_cap=64), NeverStop(), families=families, time_limit_seconds=5)
+
+    assert result.status == "optimal-pool"
+    assert result.assignment == (("a", "a-free"), ("b", "b-free"), ("c", "c-free"))
+
+
 def test_solve_never_claims_optimum_when_cancelled_or_given_no_time():
     from dmd_optimizer.solve import solve
 

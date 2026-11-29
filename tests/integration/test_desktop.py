@@ -169,9 +169,9 @@ def test_static_desktop_request_uses_only_locked_corpus_artifacts(tmp_path, monk
     from dmd_optimizer.ui.main import static_pipeline_request
 
     root = tmp_path / "project"
-    for relative in ("twst_405.txt", "artifacts/task6-static-final/test_twister_dump_import_and_r0/twister-corpus/corpus.sqlite3",
-                     "artifacts/task9-static-analysis-02/families.json", "artifacts/task9-static-analysis-02/options.json",
-                     "artifacts/task10-static-solve-02/solution.json"):
+    for relative in ("twst_405.txt", "artifacts/task15-static-regenerated-v2-bg/corpus/corpus.sqlite3",
+                     "artifacts/task15-static-regenerated-v2-bg/families.json", "artifacts/task15-static-regenerated-v2-bg/options.json",
+                     "artifacts/task15-static-regenerated-v2-bg/solve/solution.json"):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"revision_digest": "revision"}) if path.name == "solution.json" else "fixture", encoding="utf-8")
@@ -181,7 +181,7 @@ def test_static_desktop_request_uses_only_locked_corpus_artifacts(tmp_path, monk
     request = static_pipeline_request(tmp_path / "out")
 
     assert request.canonical_dump == root / "twst_405.txt"
-    assert request.corpus_path.name == "twister-corpus"
+    assert request.corpus_path.name == "corpus"
 
 
 def test_window_coalesces_rapid_progress_and_cancels_on_close(qtbot):

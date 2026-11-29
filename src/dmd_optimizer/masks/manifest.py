@@ -58,7 +58,7 @@ def _validate(pool: OptionPool, allowed_family_ids: set[str] | None = None) -> O
     if allowed_family_ids is not None and referenced_family_ids - allowed_family_ids:
         raise ManifestError("unknown family target")
     for option in pool.options:
-        if option.shape or option.positive_count < 1 or option.negative_count < 0:
+        if not isinstance(option.shape, bool) or option.positive_count < 1 or option.negative_count < 0:
             raise ManifestError("invalid option")
         if option.ignore is None and option.mask_id is not None:
             raise ManifestError("inconsistent unmasked option")

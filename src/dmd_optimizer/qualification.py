@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 from dmd_optimizer.pipeline import PipelineIdentityError, StaticPipelineRequest, run_static_pipeline
 
+STATIC_ARTIFACT_RELATIVE = Path("artifacts") / "task15-static-regenerated-v2-bg"
+
 
 @dataclass(frozen=True)
 class QualificationReport:
@@ -36,12 +38,13 @@ def _profile(solution: Path):
 
 def _request(fixtures: Path, output: Path) -> StaticPipelineRequest:
     root = Path(__file__).resolve().parents[2]
-    solution = root / "artifacts" / "task10-static-solve-02" / "solution.json"
+    artifact_root = root / STATIC_ARTIFACT_RELATIVE
+    solution = artifact_root / "solve" / "solution.json"
     return StaticPipelineRequest(
         Path(fixtures) / "twst_405.txt",
-        root / "artifacts" / "task6-static-final" / "test_twister_dump_import_and_r0" / "twister-corpus",
-        root / "artifacts" / "task9-static-analysis-02" / "families.json",
-        root / "artifacts" / "task9-static-analysis-02" / "options.json",
+        artifact_root / "corpus",
+        artifact_root / "families.json",
+        artifact_root / "options.json",
         solution,
         Path(output) / "pipeline",
         _profile(solution),
