@@ -84,6 +84,7 @@ class Family:
     must_compare: tuple[int, ...] | ComplementIndices
     evidence_ids: tuple[str, ...]
     reason: str | None
+    shape_required_ignore: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)

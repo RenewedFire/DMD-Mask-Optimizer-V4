@@ -34,6 +34,30 @@ def test_shape_candidate_accepts_static_lit_geometry_with_shading_changes():
     assert not isinstance(shaped, Rejection) and shaped.shape is True
 
 
+def test_generate_keeps_normal_option_and_adds_shape_option_for_static_shading():
+    """Binary shape comparison is additive; it must not replace raw-shade matching."""
+    from types import SimpleNamespace
+    from dmd_optimizer.families.model import FamilySet
+    from dmd_optimizer.masks import generate
+
+    family = Family(
+        "shaded", "observed-clustered", "c", "l", "a", "ref", ("ref", "shade"),
+        (b"\x01\x00\x00\x00", b"\x03\x00\x00\x00"), (0,), (1, 2, 3), (), None,
+        shape_required_ignore=(),
+    )
+    pool = generate(
+        FamilySet(1, "finite-families-v1", "r", "p", (family,), (), (), "f"),
+        SimpleNamespace(digest="r"),
+        SimpleNamespace(width=2, height=2, native_shades=4, profile_sha256="p"),
+        project=None,
+    )
+
+    assert {(option.shape, option.ignore) for option in pool.options} == {
+        (False, b"\x01\x00\x00\x00"),
+        (True, None),
+    }
+
+
 def test_masked_fingerprint_index_shortlists_only_potential_equal_comparisons():
     from dmd_optimizer.masks.candidates import _fingerprint_index
 

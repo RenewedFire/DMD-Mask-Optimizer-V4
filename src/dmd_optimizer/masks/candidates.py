@@ -50,15 +50,17 @@ def _fingerprint_index(all_domains, ignore: bytes | None, *, native_shades: int,
             signatures.setdefault(frame_signature[pixels], []).append((owner, pixels))
     return {pixels: tuple(signatures[frame_signature[pixels]]) for pixels in frames}
 
-def check_candidate(family, reference: bytes, ignore: bytes | None, negatives: tuple[bytes,...], *, width: int, height: int, native_shades: int, shape=False):
+def check_candidate(family, reference: bytes, ignore: bytes | None, negatives: tuple[bytes,...], *, width: int, height: int, native_shades: int, shape=False, required_ignore=None, must_compare=None):
     size = width * height
     if len(reference) != size or any(value >= native_shades for value in reference): raise ValueError("invalid reference")
     if ignore is not None and (len(ignore) != size or any(value > 1 for value in ignore)): return Rejection(family.family_id, None, "invalid-bitmap", None, None, None, None)
     if ignore is not None and not any(ignore): ignore = None
     mask_id = None if ignore is None else _mask_id(ignore, width, height)
     masked = bytes(size) if ignore is None else ignore
-    if any(masked[index] for index in family.must_compare): return Rejection(family.family_id, mask_id, "must-compare-violation", None, None, None, None)
-    for index in family.required_ignore:
+    required_ignore = family.required_ignore if required_ignore is None else required_ignore
+    must_compare = family.must_compare if must_compare is None else must_compare
+    if any(masked[index] for index in must_compare): return Rejection(family.family_id, mask_id, "must-compare-violation", None, None, None, None)
+    for index in required_ignore:
         if not masked[index]: return Rejection(family.family_id, mask_id, "positive-variability", None, None, None, None)
     expected = _compared(reference, ignore, shape=shape); crc = zlib.crc32(expected) & 0xffffffff
     for positive in family.domain_pixels:
@@ -113,25 +115,33 @@ def generate(families, revision, profile, *, project=None, existing_masks=()):
         # A required mask is the smallest safe candidate.  Do not synthesize
         # pair/triple unions from unrelated families: doing so turns a static
         # corpus into an O(families x masks x frames) search.
-        masks = ((own_mask, False), *((mask, False) for mask in existing_masks))
-        raw_shape_variation = any(len({frame[index] for frame in item.domain_pixels}) > 1 for index in item.must_compare)
-        if item.status == "observed-clustered" and raw_shape_variation:
-            masks += ((own_mask, True),)
-        for ignore, shape in dict.fromkeys(masks):
+        masks = ((own_mask, False, item.required_ignore, item.must_compare),
+                 *((mask, False, item.required_ignore, item.must_compare) for mask in existing_masks))
+        shape_required_ignore = item.shape_required_ignore
+        if (item.status == "observed-clustered" and shape_required_ignore is not None
+                and set(shape_required_ignore) < set(item.required_ignore)):
+            shape_bitmap = bytearray(size)
+            for index in shape_required_ignore:
+                shape_bitmap[index] = 1
+            shape_ignore = bytes(shape_bitmap) if any(shape_bitmap) else None
+            shape_compare = tuple(index for index in range(size) if index not in set(shape_required_ignore))
+            masks += ((shape_ignore, True, shape_required_ignore, shape_compare),)
+        for ignore, shape, required, compared in masks:
             masked = bytes(size) if ignore is None else ignore
-            if (any(masked[index] for index in item.must_compare)
-                    or any(not masked[index] for index in item.required_ignore)):
+            if (any(masked[index] for index in compared)
+                    or any(not masked[index] for index in required)):
                 continue
-            requested.setdefault((ignore, shape), []).append(item)
+            requested.setdefault((ignore, shape), []).append((item, required, compared))
 
     accepted_by_family = {family.family_id: False for family in ordered_families}
     ordered_masks = sorted(requested, key=lambda item: (item[1], "" if item[0] is None else _mask_id(item[0], profile.width, profile.height)))
     fingerprint_states = {shape: _fingerprint_state(all_domains, native_shades=profile.native_shades, shape=shape) for shape in (False, True)}
     for ignore, shape in ordered_masks:
         shortlist = _fingerprint_index(all_domains, ignore, native_shades=profile.native_shades, shape=shape, state=fingerprint_states[shape])
-        for family in requested[(ignore, shape)]:
+        for family, required, compared in requested[(ignore, shape)]:
             result = check_candidate(family, family.domain_pixels[0], ignore, (), width=profile.width,
-                                     height=profile.height, native_shades=profile.native_shades, shape=shape)
+                                     height=profile.height, native_shades=profile.native_shades, shape=shape,
+                                     required_ignore=required, must_compare=compared)
             if not isinstance(result, Rejection):
                 compared = _compared(family.domain_pixels[0], ignore, shape=shape)
                 conflict = next((item for item in shortlist[family.domain_pixels[0]]

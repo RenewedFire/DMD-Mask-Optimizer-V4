@@ -85,6 +85,55 @@ def test_static_inference_groups_matching_layouts_across_unrelated_frames(tmp_pa
     assert clustered[0].required_ignore == (0,)
 
 
+def test_static_inference_groups_global_brightness_variants_by_shape(tmp_path):
+    """Shape families unite fixed geometry even when every lit pixel changes shade."""
+    from dmd_optimizer.families import infer
+
+    project = tmp_path / "corpus"
+    revision = append_capture(project, _source(), [
+        _item(0, b"\x01" * 8),
+        _item(1, b"\x00" * 8),
+        _item(2, b"\x03" * 8),
+    ])
+    row = next(iter(__import__("dmd_optimizer.corpus", fromlist=["iter_occurrences"]).iter_occurrences(project, revision.digest)))
+
+    result = infer(revision, (), project=project, coverage=_coverage(revision, ((row.capture_id, 0),)))
+
+    cluster = next(family for family in result.families if set(family.domain_pixels) == {b"\x01" * 8, b"\x03" * 8})
+    assert cluster.required_ignore == tuple(range(8))
+    assert cluster.shape_required_ignore == ()
+
+
+def test_global_clusters_assigns_occurrences_without_rescanning_each_component():
+    from dmd_optimizer.families.infer import _global_clusters
+
+    class Row:
+        reads = 0
+
+        def __init__(self, frame_id):
+            self._frame_id = frame_id
+
+        @property
+        def frame_id(self):
+            type(self).reads += 1
+            return self._frame_id
+
+    rows = tuple(Row(frame_id) for frame_id in ("a", "b", "c"))
+    clusters = _global_clusters(rows, {"a": b"\x00" * 8, "b": b"\x01" * 8, "c": b"\x03" * 8})
+
+    assert {row.frame_id for cluster in clusters for row in cluster} == {"a", "b", "c"}
+    # Three reads establish frame IDs; one linear grouping pass may read each
+    # row once more.  Re-reading every row per component is forbidden.
+    assert Row.reads <= 9
+
+
+def test_hamming_limit_rejects_on_the_first_excess_difference():
+    from dmd_optimizer.families.infer import _within_hamming_limit
+
+    assert _within_hamming_limit(b"\x00\x00\x00\x00", b"\x01\x01\x00\x00", 2)
+    assert not _within_hamming_limit(b"\x00\x00\x00\x00", b"\x01\x01\x00\x00", 1)
+
+
 def test_scope_and_evidence_fail_closed(tmp_path):
     from dmd_optimizer.families import FamilyError, FieldEvidence, FieldSpec, OccurrenceKey, infer
 

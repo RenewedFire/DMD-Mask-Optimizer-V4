@@ -45,7 +45,7 @@ def compact_semantic(*, revision_digest, profile_sha256, families, assignments, 
         compared = ("all-except", family.must_compare.size, family.must_compare.excluded) if isinstance(family.must_compare, ComplementIndices) else family.must_compare
         encoded.append((family.family_id, family.status, family.context, family.layout_id, family.animation_state,
                         family.reference_frame_id, family.observed_frame_ids, domain, family.required_ignore,
-                        compared, family.evidence_ids, family.reason))
+                        compared, family.evidence_ids, family.reason, family.shape_required_ignore))
     return {"schema_version": 1, "algorithm_version": _ALGORITHM, "revision_digest": revision_digest,
             "profile_sha256": profile_sha256, "families": tuple(encoded), "assignments": assignments,
             "unresolved": unresolved}
@@ -81,6 +81,17 @@ def _family_id(frame_ids: tuple[str, ...], context: str, layout: str, animation:
     return _digest([_ALGORITHM, context, layout, animation, frame_ids])
 
 
+def _within_hamming_limit(left: bytes, right: bytes, limit: int) -> bool:
+    """Compare only until a candidate can no longer be a layout match."""
+    differences = 0
+    for left_value, right_value in zip(left, right):
+        if left_value != right_value:
+            differences += 1
+            if differences > limit:
+                return False
+    return True
+
+
 def _global_clusters(rows, payloads: dict[str, bytes]) -> tuple[tuple[object, ...], ...]:
     """Find recurring layouts across the whole corpus, independent of time.
 
@@ -106,31 +117,41 @@ def _global_clusters(rows, payloads: dict[str, bytes]) -> tuple[tuple[object, ..
         if left != right:
             parent[max(left, right)] = min(left, right)
 
-    buckets: dict[tuple[int, bytes], list[str]] = {}
-    for ordinal in range(8):
-        positions = tuple((ordinal + index * 131) % size for index in range(sample_size))
-        for frame_id in frame_ids:
-            signature = bytes(payloads[frame_id][index] for index in positions)
-            bucket = buckets.setdefault((ordinal, signature), [])
-            if len(bucket) <= 512:
-                bucket.append(frame_id)
     limit = max(1, size // _STATIC_CLUSTER_DENOMINATOR)
     checked: set[tuple[str, str]] = set()
-    for bucket in buckets.values():
-        if len(bucket) > 512:
-            continue
-        for offset, left in enumerate(bucket):
-            for right in bucket[offset + 1:]:
-                pair = (left, right) if left < right else (right, left)
-                if pair in checked:
-                    continue
-                checked.add(pair)
-                if sum(a != b for a, b in zip(payloads[left], payloads[right])) <= limit:
-                    join(left, right)
+    shape_payloads = {frame_id: bytes(bool(value) for value in payloads[frame_id]) for frame_id in frame_ids}
+    for comparison_payloads in (payloads, shape_payloads):
+        buckets: dict[tuple[int, bytes], list[str]] = {}
+        for ordinal in range(8):
+            positions = tuple((ordinal + index * 131) % size for index in range(sample_size))
+            for frame_id in frame_ids:
+                signature = bytes(comparison_payloads[frame_id][index] for index in positions)
+                bucket = buckets.setdefault((ordinal, signature), [])
+                if len(bucket) <= 512:
+                    bucket.append(frame_id)
+        for bucket in buckets.values():
+            if len(bucket) > 512:
+                continue
+            for offset, left in enumerate(bucket):
+                for right in bucket[offset + 1:]:
+                    pair = (left, right) if left < right else (right, left)
+                    # A pair may already have been accepted by raw comparison,
+                    # but must still be checked once under binary shape rules.
+                    checked_key = (id(comparison_payloads), pair)
+                    if checked_key in checked:
+                        continue
+                    checked.add(checked_key)
+                    if _within_hamming_limit(comparison_payloads[left], comparison_payloads[right], limit):
+                        join(left, right)
     components: dict[str, set[str]] = {}
     for frame_id in frame_ids:
         components.setdefault(root(frame_id), set()).add(frame_id)
-    return tuple(tuple(row for row in rows if row.frame_id in members) for members in components.values())
+    # Rows belong to exactly one component.  Build that mapping once instead
+    # of scanning every occurrence for every component.
+    grouped_rows = {component: [] for component in components}
+    for row in rows:
+        grouped_rows[root(row.frame_id)].append(row)
+    return tuple(tuple(grouped_rows[component]) for component in components)
 
 
 def infer(revision: Revision, evidence: Sequence[FieldEvidence], *, project: Path, coverage: CoverageReport) -> FamilySet:
@@ -186,13 +207,17 @@ def infer(revision: Revision, evidence: Sequence[FieldEvidence], *, project: Pat
                 unclustered.setdefault(row.frame_id, []).append(OccurrenceKey(row.capture_id, row.index))
             continue
         domain = tuple(payloads[frame_id] for frame_id in frame_ids)
-        required_ignore = tuple(index for index in range(len(domain[0])) if len({bool(frame[index]) for frame in domain}) > 1)
+        # Native-shade variation is dynamic for normal comparison. Shape mode
+        # gets a separate lit/unlit mask, retaining static layout pixels whose
+        # brightness changes.
+        required_ignore = tuple(index for index in range(len(domain[0])) if len({frame[index] for frame in domain}) > 1)
+        shape_required_ignore = tuple(index for index in range(len(domain[0])) if len({bool(frame[index]) for frame in domain}) > 1)
         must_compare = ComplementIndices(len(domain[0]), required_ignore)
         layout = f"global-layout-{max(1, len(domain[0]) // _STATIC_CLUSTER_DENOMINATOR)}"
         family_id = _family_id(frame_ids, "static-global", layout, "observed")
         clustered.append((Family(family_id, "observed-clustered", "static-global", layout, "observed",
                                  frame_ids[0], frame_ids, domain, required_ignore, must_compare,
-                                 (), "static-global-layout"), keys))
+                                 (), "static-global-layout", shape_required_ignore), keys))
     for frame_id in sorted(unclustered):
         pixels = payloads[frame_id]
         family_id = _family_id((frame_id,), "exact", "exact", "exact")

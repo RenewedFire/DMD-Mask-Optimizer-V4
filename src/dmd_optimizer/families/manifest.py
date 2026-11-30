@@ -109,7 +109,8 @@ def read_family_set(path: Path) -> FamilySet:
         families = tuple(
             Family(item["family_id"], item["status"], item["context"], item["layout_id"], item["animation_state"],
                    item["reference_frame_id"], tuple(item["observed_frame_ids"]), (domain := pixels(item)),
-                   tuple(item["required_ignore"]), compared(item, domain), tuple(item["evidence_ids"]), item["reason"])
+                   tuple(item["required_ignore"]), compared(item, domain), tuple(item["evidence_ids"]), item["reason"],
+                   None if item.get("shape_required_ignore") is None else tuple(item["shape_required_ignore"]))
             for item in raw["families"]
         )
         assignments = tuple((OccurrenceKey(item[0]["capture_id"], item[0]["index"]), item[1]) for item in raw["assignments"])
