@@ -15,6 +15,14 @@ witness and choosing rare retained-value anchors.
 ## Artifact status
 
 `artifacts/task19-family-closure-v1` contains an immutable corpus import,
-coverage checkpoint, and `families.json`.  `options.json` and `summary.json`
-are absent, so no verified Task 19 no-option count exists yet and this artifact
-must not be supplied to the solver.
+coverage checkpoint, `families.json`, and `options.json`.  The manifests were
+read together and their family digests matched.  The resulting static pool is:
+
+- 3,701 families;
+- 4,421 options;
+- 0 no-option families;
+- pool digest: `a968f86e20663579b7e60efc5202b04574a8a464febf8da921a997ac188e311c`.
+
+The locked dump was rehashed after validation and still matched the required
+SHA-256.  `summary.json` was not produced by the standalone pool-recovery
+command; the counts above are read directly from validated manifests.

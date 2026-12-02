@@ -18,5 +18,6 @@ matches after that family's non-empty proven raw-dynamic mask.
 ## Status
 
 Implementation and focused regressions exist in the `family-closure` worktree.
-The root Task 19 artifact has a corpus, coverage, and family manifest, but no
-option pool or summary yet.
+The root Task 19 artifact now has its corpus, coverage, family manifest, and
+validated option pool.  The completed static pool contains 3,701 families,
+4,421 options, and zero no-option families.
