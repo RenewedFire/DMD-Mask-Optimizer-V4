@@ -67,7 +67,8 @@ minimum options.
 
 Results:
 
-- 3,701 Task 17 families; 2,862 need at least one custom mask.
+- 3,701 Task 17 families; 2,862 have an unmasked option (wording corrected
+  during the 2026-12-04 Task 22 review against the saved cap report).
 - 1,403 distinct custom masks are offered, grouped into 151 shared cohorts.
 - 839 families have only custom-mask options.
 - No family lost all options.

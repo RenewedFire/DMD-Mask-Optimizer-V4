@@ -1,5 +1,9 @@
 # Task 22 — Demand-Driven Mask Optimization Design
 
+> Superseded after the 2026-12-04 implementation review by
+> `2026-12-04-task-22-mask-optimization-design.md`. Retained as historical
+> context; use revision 2 for implementation and completion semantics.
+
 ## Intent
 
 Starting from Task 21's immutable-corpus candidate pool, select and validate a

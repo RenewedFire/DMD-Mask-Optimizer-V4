@@ -1,5 +1,8 @@
 # Task 22 Demand-Driven Mask Optimization Implementation Plan
 
+> Superseded by `2026-12-04-task-22-mask-optimization.md` after code and cost
+> review. Do not execute this historical three-step draft.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Select a collision-validated set of at most 64 custom masks from the Task 21 immutable-corpus foundation.
