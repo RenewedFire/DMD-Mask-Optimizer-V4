@@ -360,6 +360,43 @@ If uncertain groups have valid separate references, include them and flag their 
 
 Allow resuming from an earlier run. A newly created project includes a manifest identifying its previous result where applicable. Repeated export of the same run produces equivalent content and does not silently overwrite an author's edited project.
 
+### Task 23 — Desktop analysis and ColorizingDMD handoff
+
+The Windows executable analyzes the dump selected by the user under its
+supported input profile. It uses the dump's own immutable corpus and runs
+family inference, candidate validation, bounded mask selection, and
+independent verification. A verified result carries the source, profile,
+corpus and family identities, mask bitmaps, and per-family reference and
+comparison mode. The saved 60-mask Task 22 result is the regression case
+for `twst_405.txt`. Use only that existing real dump for this development
+round. Multi-dump analysis can follow separately.
+
+Task 2 proved that a shared comparison mask and its frame assignments survive
+save and reopen in ColorizingDMD. Task 11 proved the full native TXT import and
+save, reopen, and export with zero custom masks. Task 22 independently
+verified 60 masks for 3,701 families in the locked corpus. Task 23 adds the
+missing proof that a fresh full-size editable project can carry those verified
+decisions. Read the [Task 2 evidence](docs/superpowers/evidence/task-2-editor-roundtrip.md),
+[Task 11 evidence](docs/superpowers/evidence/task-11-verified-editable-bundle.md),
+and [Task 22 evidence](docs/superpowers/evidence/task-22/pair-focused-continuation.md).
+
+Keep the fixed-dump bridge on its authorized TXT-import path as defined in
+[AGENTS.md](AGENTS.md). The optimizer can prepare a separate handoff with
+verified mask bitmaps, slot numbers, reference identities, and assignments.
+The proposed import route is an editor-owned operation that uses
+ColorizingDMD's native data model and serializer on a fresh staged project.
+Confirm an editor import path before implementation. Any native editor
+launch, project application test, or change to the existing fixed-input
+authorization requires an explicit user decision under the project rules.
+
+After an authorized apply, reopen the project in the pinned original editor
+and verify the saved bitmaps, mask sharing, unmasked sentinel, normal and shape
+modes, and reference mapping. Reconcile the native importer’s retained frames
+and duplicate handling with the original corpus. Verify the editor's runtime
+export against the same corpus before marking the editable project verified.
+The [Task 23 implementation plan](docs/superpowers/plans/2026-12-04-task-23-desktop-and-editor-handoff.md)
+defines the stages and evidence.
+
 ## 15. Windows desktop workflow and run controller
 
 The normal workflow is Load ROM, optionally Add Dumps, choose output folder and run limit, then Start. All family inference, emulation, optimization, and verification run automatically. Results may be inspected without becoming a required approval stage.
@@ -498,7 +535,7 @@ The user-facing requirements are resolved. The following engineering questions r
 | Full-ROM configuration/state domain | Sound enumeration or abstraction, with all obligations recorded | Pending |
 | CRC and matching-order correctness | Pinned implementation fixtures and ordered replay | Pending |
 | Practical search performance | Real corpus measurements within the 30-minute controller | Pending |
-| Project generation fidelity | Full original-editor round trip and mapping reconciliation | Pending |
+| Project generation fidelity | Original-editor round trip with optimized mask slots, reference assignments, comparison modes, and runtime replay | Task 2 proved one shared mask and Task 11 proved the full dump with zero masks. The optimized handoff is planned in Task 23. |
 | Driver and geometry support | Tested matrix across representative ROMs | Pending |
 
 Version selection has been delegated to implementation. Available source review establishes several original-editor constraints, while release resolution and full runtime compatibility still need verification. No exact version or byte-level compatibility is claimed as validated here.
