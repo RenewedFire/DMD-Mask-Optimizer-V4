@@ -360,6 +360,29 @@ If uncertain groups have valid separate references, include them and flag their 
 
 Allow resuming from an earlier run. A newly created project includes a manifest identifying its previous result where applicable. Repeated export of the same run produces equivalent content and does not silently overwrite an author's edited project.
 
+### Task 21 amendment — Region analysis and family freeze
+
+The 2026-12-07 user decision permits family identities and membership to change
+during region analysis and consolidation. The resulting family manifest freezes
+immediately before Task 21 mask candidate generation. A provenance mapping retains
+every original family, source frame and occurrence. Task 22 and Task 23 consume
+the revised frozen identity and must regenerate their dependent results.
+
+The first implementation detects row-isolated fields with aligned glyph structure
+and common binary artwork outside the field. An inferred field becomes mandatory
+ignored pixels in both normal and shape comparison. Every proposed group records
+foreign-scope outcomes before publication. Unsupported layouts remain unresolved
+and prevent full verified selection publication. This first supported detector
+assumes fixed vertical field bounds and covers full horizontal bands, including
+blank leading positions.
+
+The implementation and bounded corpus regeneration are described in the
+[region-bridge design](docs/superpowers/specs/2026-12-07-task-21-region-obligations-design.md),
+[execution plan](docs/superpowers/plans/2026-12-07-task-21-region-bridge-execution.md)
+and [execution evidence](docs/superpowers/evidence/task-21-region-analysis-execution.md).
+The earlier 60-mask result remains evidence for its original 3,701-family scope.
+The revised scope needs its own assessed candidate foundation and selected-set audit.
+
 ### Task 23 — Desktop analysis and ColorizingDMD handoff
 
 The Windows executable analyzes the dump selected by the user under its

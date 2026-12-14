@@ -1,5 +1,11 @@
 # Task 21 Safe Shared-Mask Optimization Implementation Plan
 
+2026-12-07 amendment — region analysis may consolidate families and change their
+IDs before mask generation. Follow the approved region-bridge execution plan
+for that new input revision. Family definitions freeze before the candidate
+validation and sharing steps below. Earlier completion evidence describes the
+historical input and pool.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal (superseded by approved scope change):** Select at most 64 collision-safe shared masks across unchanged Task 17 families.

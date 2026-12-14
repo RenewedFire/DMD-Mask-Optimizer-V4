@@ -2,6 +2,15 @@
 
 ## Status
 
+2026-12-07 amendment — the user approved region analysis and family consolidation
+before the mask-generation boundary. During that bridge, IDs and membership may
+change with complete source provenance. The resulting families freeze before
+mask comparisons. The region-obligations design and execution evidence describe
+this revised scope. The preservation rules below continue to govern mask search
+after that freeze. Historical results remain tied to their original revision.
+
+See `2026-12-07-task-21-region-obligations-design.md`.
+
 Proposed design, based on the user-approved visual calibration recorded in
 `docs/superpowers/evidence/task-21-family-calibration.md`. It supersedes the
 field-family change proposed in

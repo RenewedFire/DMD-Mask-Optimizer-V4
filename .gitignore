@@ -5,6 +5,7 @@ twst_405.txt
 # Development and qualification outputs
 .superpowers/
 .worktrees/
+.tmp/
 artifacts/
 build/
 dist/
