@@ -15,6 +15,13 @@ historical input and pool.
 > candidate-pool foundation; its completion evidence is
 > `docs/superpowers/evidence/task-21-mask-sharing-optimization.md`.
 
+**Numeric-region amendment, 2026-12-16:** The corpus-wide numeric discovery
+work is locked separately as the v16 grouped numeric context checkpoint. See
+`docs/superpowers/plans/2026-12-13-task-21-corpus-wide-numeric-discovery.md`
+and `docs/superpowers/evidence/task-21-numeric-recognizer-v16-lock.md`.
+This successful recognizer checkpoint feeds later candidate validation; it
+does not alter family IDs or make the Task 22 64-mask result complete.
+
 **Architecture:** Keep `FamilySet` and its occurrence assignments immutable. Generate minimum masks from each family's observed dynamic pixels, then deterministically propose broader OR-union masks and validate each option against all positives and incompatible observed frames. The existing solver continues to choose one option per original family and count exact bitmap IDs.
 
 **Tech Stack:** Python 3.12, pytest, existing dataclasses/manifests, OR-Tools CP-SAT.
