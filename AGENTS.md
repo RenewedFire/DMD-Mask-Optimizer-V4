@@ -37,3 +37,18 @@ permitted fixed-dump role is Task 11's explicitly approved staged launch of the
 editor's own TXT importer. It must pass only the original absolute dump path,
 its SHA-256, and expected native imported-frame count; it must never receive
 frame pixels, masks, synthetic timestamps, or a dump payload.
+
+## Mask-logic correction rule
+
+When the user identifies a frame whose proposed mask is wrong or missing, treat
+that frame as evidence of a general logic failure. Diagnose the cause, change
+the relevant detection or mask-generation code, and regenerate the affected
+mask output from the immutable corpus. Add a regression check for the reported
+failure and check analogous frames for unintended effects. Save the code,
+tests, generated visual output, and readable evidence in the project folder.
+
+Do not manually edit mask bounds, overlays, candidate data, or reports to make
+the cited frame look correct. A hand-annotated diagnostic may illustrate a
+hypothesis, but it is not a corrected result and must never be presented as
+one. State clearly when a code-generated proposal still lacks validation or
+assignment.
